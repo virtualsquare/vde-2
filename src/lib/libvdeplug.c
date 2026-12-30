@@ -695,7 +695,7 @@ void vdestream_recv(VDESTREAM *vdestream, unsigned char *buf, size_t len)
 		if (vdestream->rnx > MAXPACKET) {
 			if (vdestream->ferr != NULL)
 				vdestream->ferr(vdestream->opaque,PACKET_LENGTH_ERROR,
-						"size %d expected size %d",len,vdestream->rnx);
+						"size %zu expected size %u",len,vdestream->rnx);
 			vdestream->rnx=0;
 			return;
 		}
