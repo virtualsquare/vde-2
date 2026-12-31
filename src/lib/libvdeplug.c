@@ -634,6 +634,8 @@ struct vdestream {
 	char fragment[MAXPACKET];
 	char *fragp;
 	unsigned int rnx,remaining;
+	unsigned char header[2];
+	unsigned int headersz;
 };
 
 VDESTREAM *vdestream_open(void *opaque,
@@ -685,11 +687,14 @@ void vdestream_recv(VDESTREAM *vdestream, unsigned char *buf, size_t len)
 			vdestream->rnx=0;
 		}
 	}
-	while (len > 1) {
-		vdestream->rnx=(buf[0]<<8)+buf[1];
-		len-=2;
-		//fprintf(stderr,"%s %d: packet %d size %d %x %x\n",myname,getpid(),vdestream->rnx,len,buf[0],buf[1]);
-		buf+=2;
+	while (len-- > 0) {
+		/* caution: the header might be split across two calls */
+		vdestream->header[vdestream->headersz++]=*(buf++);
+		if (vdestream->headersz < 2)
+			continue;
+		vdestream->headersz=0;
+		vdestream->rnx=(vdestream->header[0]<<8)+vdestream->header[1];
+		//fprintf(stderr,"%s %d: packet %d size %d %x %x\n",myname,getpid(),vdestream->rnx,len,vdestream->header[0],vdestream->header[1]);
 		if (vdestream->rnx == 0)
 			continue;
 		if (vdestream->rnx > MAXPACKET) {
