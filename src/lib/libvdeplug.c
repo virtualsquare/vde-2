@@ -30,7 +30,7 @@
 #include <grp.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <sys/uio.h>
+#include <poll.h>
 #include <unistd.h>
 #include <string.h>
 #include <netdb.h>
@@ -634,6 +634,8 @@ struct vdestream {
 	char fragment[MAXPACKET];
 	char *fragp;
 	unsigned int rnx,remaining;
+	unsigned char header[2];
+	unsigned int headersz;
 };
 
 VDESTREAM *vdestream_open(void *opaque,
@@ -658,11 +660,23 @@ VDESTREAM *vdestream_open(void *opaque,
 ssize_t vdestream_send(VDESTREAM *vdestream, const void *buf, size_t len)
 {
 	if (len <= MAXPACKET) {
-		unsigned char header[2];
-		struct iovec iov[2]={{header,2},{(void *)buf,len}};
-		header[0]=len >> 8;
-		header[1]=len & 0xff;
-		return writev(vdestream->fdout,iov,2);
+		unsigned char packet[MAXPACKET+2];
+		size_t done=0;
+		packet[0]=len >> 8;
+		packet[1]=len & 0xff;
+		memcpy(packet+2,buf,len);
+		while (done < len+2) {
+			ssize_t n=write(vdestream->fdout,packet+done,len+2-done);
+			if (n >= 0)
+				done+=n;
+			else if (errno == EAGAIN && done > 0) {
+				/* push rest of packet to avoid stream desync */
+				struct pollfd pfd={vdestream->fdout,POLLOUT,0};
+				poll(&pfd,1,-1);
+			} else if (errno != EINTR)
+				return -1;
+		}
+		return done;
 	} else
 		return 0;
 }
@@ -685,17 +699,20 @@ void vdestream_recv(VDESTREAM *vdestream, unsigned char *buf, size_t len)
 			vdestream->rnx=0;
 		}
 	}
-	while (len > 1) {
-		vdestream->rnx=(buf[0]<<8)+buf[1];
-		len-=2;
-		//fprintf(stderr,"%s %d: packet %d size %d %x %x\n",myname,getpid(),vdestream->rnx,len,buf[0],buf[1]);
-		buf+=2;
+	while (len-- > 0) {
+		/* caution: the header might be split across two calls */
+		vdestream->header[vdestream->headersz++]=*(buf++);
+		if (vdestream->headersz < 2)
+			continue;
+		vdestream->headersz=0;
+		vdestream->rnx=(vdestream->header[0]<<8)+vdestream->header[1];
+		//fprintf(stderr,"%s %d: packet %d size %d %x %x\n",myname,getpid(),vdestream->rnx,len,vdestream->header[0],vdestream->header[1]);
 		if (vdestream->rnx == 0)
 			continue;
 		if (vdestream->rnx > MAXPACKET) {
 			if (vdestream->ferr != NULL)
 				vdestream->ferr(vdestream->opaque,PACKET_LENGTH_ERROR,
-						"size %d expected size %d",len,vdestream->rnx);
+						"size %zu expected size %u",len,vdestream->rnx);
 			vdestream->rnx=0;
 			return;
 		}
