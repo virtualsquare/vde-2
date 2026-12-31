@@ -388,6 +388,7 @@ int main(int argc, char **argv)
 		/* hangup? read remaining data from stdin */
 		if ((pollv[0].revents & (POLLIN|POLLHUP)) == POLLHUP ||
 				(pollv[1].revents | pollv[2].revents) & POLLHUP ||
+				(pollv[1].fd == STDOUT_FILENO && (pollv[1].revents & (POLLERR|POLLNVAL))) ||
 				pollv[2].revents & POLLIN)
 			break;
 		if (pollv[0].revents & POLLIN) {
@@ -403,7 +404,21 @@ int main(int argc, char **argv)
 			}
 			vdestream_recv(vdestream, bufin, nx);
 		}
-		if (pollv[1].revents & POLLIN) {
+		if (pollv[1].fd == STDOUT_FILENO && pollv[1].revents) {
+			/* stdout is available, so continue reading from the switch */
+			pollv[1].fd=vde_datafd(conn);
+			pollv[1].events=POLLIN|POLLHUP;
+		} else if (pollv[1].revents & POLLIN) {
+			struct pollfd out={STDOUT_FILENO,POLLOUT,0};
+			int n=poll(&out,1,0);
+			if (n < 0 || (out.revents & (POLLERR|POLLHUP|POLLNVAL)))
+				break;
+			if (n == 0) {
+				/* wait for stdout to accept data again,
+				 * so we can service stdin meanwhile */
+				pollv[1]=out;
+				continue;
+			}
 			nx=vde_recv(conn,bufin,BUFSIZE-2,0);
 			if (nx<0)
 				perror("vde_plug: recvfrom ");

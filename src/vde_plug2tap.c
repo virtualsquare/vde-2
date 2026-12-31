@@ -381,7 +381,10 @@ int main(int argc, char **argv)
 		if (vdestream == NULL)
 			exit(1);
 		pollv[1].fd=STDIN_FILENO;
-		npollv=2;
+		/* prepare polling of stdout */
+		pollv[2].fd=-1;
+		pollv[2].events=POLLOUT;
+		npollv=3;
 	}
 
 	for(;;) {
@@ -394,8 +397,26 @@ int main(int argc, char **argv)
 		if (npollv > 2)
 			hup_revents |= pollv[2].revents;
 		if ((hup_revents & POLLHUP) ||
-				(npollv > 2 && pollv[2].revents & POLLIN)) 
+				(npollv > 2 && pollv[2].revents & (POLLIN|POLLERR|POLLNVAL)))
 			break;
+		if (vdestream != NULL && pollv[2].revents) {
+			/* stdout is available, so continue reading from the tap */
+			pollv[0].events=POLLIN|POLLHUP;
+			pollv[2].fd=-1;
+		}
+		if (vdestream != NULL && pollv[0].revents & POLLIN) {
+			struct pollfd out={STDOUT_FILENO,POLLOUT,0};
+			int n=poll(&out,1,0);
+			if (n < 0 || (out.revents & (POLLERR|POLLHUP|POLLNVAL)))
+				break;
+			if (n == 0) {
+				/* wait for stdout to accept data again,
+				 * so we can service stdin meanwhile */
+				pollv[0].events=POLLHUP;
+				pollv[0].revents=0;
+				pollv[2].fd=STDOUT_FILENO;
+			}
+		}
 		if (pollv[0].revents & POLLIN) {
 			nx=read(tapfd,bufin,sizeof(bufin));
 			/* if POLLIN but not data it means that the stream has been
