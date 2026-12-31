@@ -385,7 +385,9 @@ int main(int argc, char **argv)
 
 	for(;;) {
 		poll(pollv,3,-1);
-		if ((pollv[0].revents | pollv[1].revents | pollv[2].revents) & POLLHUP ||
+		/* hangup? read remaining data from stdin */
+		if ((pollv[0].revents & (POLLIN|POLLHUP)) == POLLHUP ||
+				(pollv[1].revents | pollv[2].revents) & POLLHUP ||
 				pollv[2].revents & POLLIN)
 			break;
 		if (pollv[0].revents & POLLIN) {
@@ -395,6 +397,10 @@ int main(int argc, char **argv)
 			/*fprintf(stderr,"%s: RECV %d %x %x \n",myname,nx,bufin[0],bufin[1]);*/
 			if (nx==0)
 				break;
+			if (nx<0) {
+				perror("vde_plug: read stdin");
+				break;
+			}
 			vdestream_recv(vdestream, bufin, nx);
 		}
 		if (pollv[1].revents & POLLIN) {

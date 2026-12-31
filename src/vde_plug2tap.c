@@ -388,7 +388,9 @@ int main(int argc, char **argv)
 		int hup_revents;
 
 		poll(pollv,npollv,-1);
-		hup_revents = pollv[0].revents | pollv[1].revents;
+		hup_revents = pollv[0].revents;
+		if (!(pollv[1].revents & POLLIN))
+			hup_revents |= pollv[1].revents;
 		if (npollv > 2)
 			hup_revents |= pollv[2].revents;
 		if ((hup_revents & POLLHUP) ||
