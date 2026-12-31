@@ -30,7 +30,7 @@
 #include <grp.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <sys/uio.h>
+#include <poll.h>
 #include <unistd.h>
 #include <string.h>
 #include <netdb.h>
@@ -660,11 +660,23 @@ VDESTREAM *vdestream_open(void *opaque,
 ssize_t vdestream_send(VDESTREAM *vdestream, const void *buf, size_t len)
 {
 	if (len <= MAXPACKET) {
-		unsigned char header[2];
-		struct iovec iov[2]={{header,2},{(void *)buf,len}};
-		header[0]=len >> 8;
-		header[1]=len & 0xff;
-		return writev(vdestream->fdout,iov,2);
+		unsigned char packet[MAXPACKET+2];
+		size_t done=0;
+		packet[0]=len >> 8;
+		packet[1]=len & 0xff;
+		memcpy(packet+2,buf,len);
+		while (done < len+2) {
+			ssize_t n=write(vdestream->fdout,packet+done,len+2-done);
+			if (n >= 0)
+				done+=n;
+			else if (errno == EAGAIN && done > 0) {
+				/* push rest of packet to avoid stream desync */
+				struct pollfd pfd={vdestream->fdout,POLLOUT,0};
+				poll(&pfd,1,-1);
+			} else if (errno != EINTR)
+				return -1;
+		}
+		return done;
 	} else
 		return 0;
 }
